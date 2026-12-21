@@ -317,6 +317,9 @@ class ExportMs3dascii(Operator, ExportHelper):
 
             # Triangulate the mesh
             mesh = obj.data.copy() # Make a copy, don't modify the mesh we're editing
+            if self.apply_world_transformations:
+                mesh.transform(obj.matrix_world)
+
             non_triangulated = [
                 poly.index
                 for poly in mesh.polygons
@@ -364,8 +367,6 @@ class ExportMs3dascii(Operator, ExportHelper):
                 for lidx in poly.loop_indices:
                     loop = mesh.loops[lidx]
                     vcoords = mesh.vertices[loop.vertex_index].co
-                    if self.apply_world_transformations:
-                        vcoords = obj.matrix_world @ vcoords
                     vtexmap = mesh.uv_layers.active.data[lidx].uv
                     # Determine the bone for this vertex
                     vweight = 0
@@ -428,10 +429,12 @@ class ExportMs3dascii(Operator, ExportHelper):
                 diffuse = [x for x in mat.diffuse_color]
                 specular = [x for x in mat.specular_color]
                 specular.append(mat.specular_intensity)
-                for node in mat.node_tree.nodes:
-                    if node.type == "TEX_IMAGE":
-                        tex = bpy.path.abspath(node.image.filepath)
-                        break
+                tex = ""
+                if mat.node_tree:
+                    for node in mat.node_tree.nodes:
+                        if node.type == "TEX_IMAGE" and node.image is not None:
+                            tex = bpy.path.abspath(node.image.filepath)
+                            break
                 materials.append(MS3DMaterial(name=mat.name, diffuse=diffuse, specular=specular, shininess=mat.metallic, colorMap=tex))
             objidx += 1
         # Open file and write out
