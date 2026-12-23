@@ -65,8 +65,8 @@ class MS3DMaterial:
     def __init__(self, name="",
                     ambient=[.2,.2,.2,1],
                     diffuse=[.8,.8,.8,1],
-                    specular=[1,1,1,1],
-                    emissive=[0,0,0,0],
+                    specular=[1,1,1,.5],
+                    emissive=[0,0,0,1],
                     shininess=0,
                     alpha=1,
                     colorMap="",
@@ -180,13 +180,13 @@ class ExportMs3dascii(Operator, ExportHelper):
 
     mesh_flag_names: bpy.props.StringProperty(
         name="Flagged Meshes",
-        description="Put the names of the meshes you want to flag (will follow the ones set in Mesh Names), separated by commas. Meshes not found here will not be flagged (Flag 0).",
+        description="Put the names of the meshes you want to flag (will follow the ones set in Mesh Names), separated by commas. Meshes not found here will not be flagged (Flag 0)",
         default=""
     )
 
     mesh_flag_numbers: bpy.props.StringProperty(
         name="Flag Numbers",
-        description="Put the flag numbers corresponding to the mesh names set in Mesh Names To Flag, separated by commas. If a mesh is present in Mesh Names To Flag, but there's no corresponding flag number, it will be Flag 3.",
+        description="Put the flag numbers corresponding to the mesh names set in Flagged Meshes, separated by commas. If a mesh is present in Flagged Meshes, but there's no corresponding flag number, it will be Flag 3",
         default=""
     )
 
@@ -202,14 +202,26 @@ class ExportMs3dascii(Operator, ExportHelper):
         default=False,
     )
 
+    unchanged_mat_ambient: BoolProperty(
+        name="Use Original Ambient",
+        description="For meshes imported via ms3dascii-import plugin, export material ambient exactly as they were when importing. Materials might look slightly different from how they're displayed in Blender",
+        default=True
+    )
+
     def add_obj_styled_normals(self, mesh, outMesh):
         # This is for the per-corner normal calculation only
+        if bpy.app.version < (4, 1, 0):
+            mesh.calc_normals_split()
+
         normal_lookup = {}
         normal_indices = []
-        for corner in mesh.corner_normals:
+
+        # for corner in mesh.corner_normals:
+        for loop in mesh.loops:
             normal = tuple(
                 round(float(v), 4)
-                for v in corner.vector
+                # for v in corner.vector
+                for v in loop.normal
             )
             if normal not in normal_lookup:
                 nidx = len(outMesh.Normals)
@@ -423,15 +435,56 @@ class ExportMs3dascii(Operator, ExportHelper):
             mat = obj.active_material
             if mat != None:
                 diffuse = [x for x in mat.diffuse_color]
-                specular = [x for x in mat.specular_color]
-                specular.append(mat.specular_intensity)
+                # specular = [x for x in mat.specular_color]
+                # specular.append(mat.specular_intensity)
+                roughness = mat.roughness
+                ambient = [0.2, 0.2, 0.2, 1.0]
+                alpha = mat.diffuse_color[3]
+                if self.unchanged_mat_ambient:
+                    ambient = mat.get("ms3d_ambient", [0.2, 0.2, 0.2, 1.0])
                 tex = ""
                 if mat.node_tree:
                     for node in mat.node_tree.nodes:
                         if node.type == "TEX_IMAGE" and node.image is not None:
                             tex = bpy.path.abspath(node.image.filepath)
                             break
-                materials.append(MS3DMaterial(name=mat.name, diffuse=diffuse, specular=specular, shininess=mat.metallic, colorMap=tex))
+                    if mat.use_nodes:
+                        bsdf = next(
+                            (n for n in mat.node_tree.nodes
+                            if n.type == 'BSDF_PRINCIPLED'),
+                            None
+                        )
+                        if bsdf:
+                            inputs = bsdf.inputs
+                            roughness = bsdf.inputs["Roughness"].default_value
+
+                            spec_name = ("Specular IOR Level" if "Specular IOR Level" in inputs else "Specular")
+                            intensity = inputs[spec_name].default_value
+                            tint_name = ("Specular Tint" if "Specular Tint" in inputs else None)
+                            if tint_name and inputs[tint_name].type == 'RGBA':
+                                tint = inputs[tint_name].default_value
+                                specular = [tint[0], tint[1], tint[2], intensity]
+                            else:
+                                specular = [intensity, intensity, intensity, intensity]
+                            
+                            emission_name = ("Emission Color" if "Emission Color" in inputs else "Emission")
+                            emission_color = inputs[emission_name].default_value
+                            strength = (inputs["Emission Strength"].default_value
+                                if "Emission Strength" in inputs
+                                else 1.0
+                            )
+                            emissive = [
+                                emission_color[0] * strength,
+                                emission_color[1] * strength,
+                                emission_color[2] * strength,
+                                1.0 # Blender doesn't store Emission Alpha, but I also have never seen anyone use low emission alpha so
+                            ]
+
+                            alpha = bsdf.inputs["Base Color"].default_value[3]
+
+                # https://computergraphics.stackexchange.com/questions/1515/what-is-the-accepted-method-of-converting-shininess-to-roughness-and-vice-versa
+                shininess = max(0.0, min(128.0, (2.0 / max(roughness ** 2, 1e-8)) - 2.0)) # divide by zero prevention my beloved
+                materials.append(MS3DMaterial(name=mat.name, ambient=ambient, diffuse=diffuse, specular=specular, shininess=shininess, emissive=emissive, alpha=alpha, colorMap=tex))
             objidx += 1
         # Open file and write out
         extIdx = self.filepath.rfind(".")
@@ -465,8 +518,8 @@ class ExportMs3dascii(Operator, ExportHelper):
             matfile.write("{:.6f} {:.6f} {:.6f} {:.6f}\n".format(round(mat.Diffuse[0],6),round(mat.Diffuse[1],6),round(mat.Diffuse[2],6),round(mat.Diffuse[3],6)))
             matfile.write("{:.6f} {:.6f} {:.6f} {:.6f}\n".format(round(mat.Specular[0],6),round(mat.Specular[1],6),round(mat.Specular[2],6),round(mat.Specular[3],6)))
             matfile.write("{:.6f} {:.6f} {:.6f} {:.6f}\n".format(round(mat.Emissive[0],6),round(mat.Emissive[1],6),round(mat.Emissive[2],6),round(mat.Emissive[3],6)))
-            matfile.write("{:.6f}\n".format(round(mat.Shininess)))
-            matfile.write("1.000000\n")
+            matfile.write("{:.6f}\n".format(round(mat.Shininess,6)))
+            matfile.write("{:.6f}\n".format(round(mat.Alpha,6)))
             matfile.write("\"{}\"\n".format(mat.ColorMap))
             matfile.write("\"{}\"\n".format(mat.AlphaMap))
         if self.separate_materials:
