@@ -642,8 +642,6 @@ class MS3DASCIIImporter:
                 for triangle in valid_triangles:
                     i0, i1, i2 = triangle.Verts
                     group = triangle.SmoothGroup
-                    if group == 0:
-                        continue
                     a = Vector(vertices[i0])
                     b = Vector(vertices[i1])
                     c = Vector(vertices[i2])
@@ -681,14 +679,11 @@ class MS3DASCIIImporter:
                         face_normal = Vector((0.0, 0.0, 0.0))
 
                     for vertex_index in (i0, i1, i2):
-                        if group == 0:
-                            corner_normals.append(face_normal.copy())
-                        else:
-                            key = (vertex_index, group)
-                            normal = vertex_normal_accum.get(key)
-                            if normal is None or normal.length_squared < 1e-12:
-                                normal = face_normal
-                            corner_normals.append(normal.copy())
+                        key = (vertex_index, group)
+                        normal = vertex_normal_accum.get(key)
+                        if normal is None or normal.length_squared < 1e-12:
+                            normal = face_normal
+                        corner_normals.append(normal.copy())
             else:
                 for triangle in valid_triangles:
                     for normal_index in triangle.Norms:
