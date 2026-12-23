@@ -202,12 +202,6 @@ class ExportMs3dascii(Operator, ExportHelper):
         default=False,
     )
 
-    smooth_edges: BoolProperty(
-        name="Smooth Edges",
-        description="Whether to smoothen or harden the edges of the mesh",
-        default=True,
-    )
-
     def add_obj_styled_normals(self, mesh, outMesh):
         # This is for the per-corner normal calculation only
         normal_lookup = {}
@@ -420,7 +414,9 @@ class ExportMs3dascii(Operator, ExportHelper):
                     if vec1.angle(vec2) < 0.00001:
                         continue
 
-                    outMesh.Triangles.append(MS3DTriangle(meshFlag,vl[0],vl[tidx],vl[tidx+1],nl[0],nl[tidx],nl[tidx+1],1 if self.smooth_edges else 0))
+                    # We don't care about Smoothing Groups because Milkshape 3D's Auto Smooth is the only thing that cares about Smoothing Groups in a MS3DASCII file.
+                    # So we set them all to 1
+                    outMesh.Triangles.append(MS3DTriangle(meshFlag,vl[0],vl[tidx],vl[tidx+1],nl[0],nl[tidx],nl[tidx+1],1))
                     
             meshes.append(outMesh)
             # Best effort, Blender materials do not translate well
