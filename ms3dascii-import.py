@@ -64,8 +64,8 @@ class MS3DMaterial:
         self.Name = name
         self.Ambient = ambient if ambient is not None else [0.2, 0.2, 0.2, 1]
         self.Diffuse = diffuse if diffuse is not None else [0.8, 0.8, 0.8, 1]
-        self.Specular = specular if specular is not None else [1, 1, 1, 1]
-        self.Emissive = emissive if emissive is not None else [0, 0, 0, 0]
+        self.Specular = specular if specular is not None else [0, 0, 0, 1]
+        self.Emissive = emissive if emissive is not None else [0, 0, 0, 1]
         self.Shininess = shininess
         self.Alpha = alpha
         self.ColorMap = colorMap
