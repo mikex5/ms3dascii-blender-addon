@@ -451,6 +451,8 @@ class ExportMs3dascii(Operator, ExportHelper):
                     vec2 = mathutils.Vector((outMesh.Vertices[vl[0]].X - outMesh.Vertices[vl[tidx+1]].X,
                                             outMesh.Vertices[vl[0]].Y - outMesh.Vertices[vl[tidx+1]].Y,
                                             outMesh.Vertices[vl[0]].Z - outMesh.Vertices[vl[tidx+1]].Z))
+                    if vec1.cross(vec2).length < 0.000001:
+                        continue
                     if vec1.angle(vec2) < 0.00001:
                         continue
 
