@@ -435,11 +435,10 @@ class ExportMs3dascii(Operator, ExportHelper):
             mat = obj.active_material
             if mat != None:
                 diffuse = [x for x in mat.diffuse_color]
-                # specular = [x for x in mat.specular_color]
-                # specular.append(mat.specular_intensity)
+                specular = [x for x in mat.specular_color]
+                specular.append(mat.specular_intensity)
                 roughness = mat.roughness
                 ambient = [0.2, 0.2, 0.2, 1.0]
-                specular = [0.0, 0.0, 0.0, 1.0]
                 emissive = [0.0, 0.0, 0.0, 1.0]
                 alpha = mat.diffuse_color[3]
                 if self.unchanged_mat_ambient:
