@@ -8,7 +8,7 @@ from os import path
 bl_info = {
     "name": "Export to MS3DASCII",
     "author": "Mikex5",
-    "version": (0, 1, 2),
+    "version": (0, 2, 0),
     "blender": (2, 80, 0),
     "location": "File > Export > MS3DASCII",
     "description": "Export > MS3DASCII",
@@ -43,6 +43,14 @@ class MS3DVertex:
                 and (self.V == other.V)
                 and (self.Flags == other.Flags)
                 and (self.Bone == other.Bone))
+    def __hash__(self):
+        # For vertex lookup
+        return hash((
+            self.Flags,
+            self.X, self.Y, self.Z,
+            self.U, self.V,
+            self.Bone
+        ))
 
 class MS3DNormal:
     def __init__(self, x=0, y=0, z=0):
@@ -53,6 +61,9 @@ class MS3DNormal:
         return ((self.X == other.X)
                 and (self.Y == other.Y)
                 and (self.Z == other.Z))
+    def __hash__(self):
+        # For normal lookup
+        return hash((self.X, self.Y, self.Z))
 
 class MS3DTriangle:
     def __init__(self, flag=0, v1=0, v2=0, v3=0, n1=0, n2=0, n3=0, smooth=1):
@@ -364,6 +375,8 @@ class ExportMs3dascii(Operator, ExportHelper):
             if self.export_normals == "CORNER":
                 corner_normal_indices = self.add_obj_styled_normals(mesh, outMesh)
 
+            vertex_lookup = {}
+            normal_lookup = {}
             for polyIdx in range(len(mesh.polygons)):
                 poly = mesh.polygons[polyIdx]
                 vl = []
@@ -388,10 +401,18 @@ class ExportMs3dascii(Operator, ExportHelper):
                                 vbone = bone.index
                     # tempVert = MS3DVertex(meshFlag, vcoords[1], vcoords[2], vcoords[0], vtexmap[0], vtexmap[1]*-1, vbone)
                     tempVert = MS3DVertex(meshFlag, vcoords[0], vcoords[2], -vcoords[1], vtexmap[0], 1-vtexmap[1], vbone)
-                    try:
+
+                    # Python's list.index is inefficent, replaced with lookup table
+                    """try:
                         vidx = outMesh.Vertices.index(tempVert)
                     except ValueError:
                         vidx = len(outMesh.Vertices)
+                        outMesh.Vertices.append(tempVert)"""
+                    
+                    vidx = vertex_lookup.get(tempVert)
+                    if vidx is None:
+                        vidx = len(outMesh.Vertices)
+                        vertex_lookup[tempVert] = vidx
                         outMesh.Vertices.append(tempVert)
 
                     if self.export_normals == "VERTEX":
@@ -405,10 +426,17 @@ class ExportMs3dascii(Operator, ExportHelper):
                         raise ValueError(f"Invalid normals domain")
                     
                     if self.export_normals != "CORNER":
-                        try:
+                        # Python's list.index is inefficent, replaced with lookup table
+                        """try:
                             nidx = outMesh.Normals.index(tempNorm)
                         except ValueError:
                             nidx = len(outMesh.Normals)
+                            outMesh.Normals.append(tempNorm)"""
+
+                        nidx = normal_lookup.get(tempNorm)
+                        if nidx is None:
+                            nidx = len(outMesh.Normals)
+                            normal_lookup[tempNorm] = nidx
                             outMesh.Normals.append(tempNorm)
 
                     vl.append(vidx)
