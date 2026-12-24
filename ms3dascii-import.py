@@ -1,6 +1,6 @@
 import bpy, bmesh
 import math, mathutils
-from mathutils import Vector
+from mathutils import Vector, Matrix
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ImportHelper
@@ -411,13 +411,23 @@ class ImportMs3dascii(bpy.types.Operator, ImportHelper):
     """Import a MS3DASCII file."""
     bl_idname = "import_scene.ms3dascii"
     bl_label = "Import MS3DASCII"
-    bl_options = {"UNDO"}
+    bl_options = {"PRESET", "UNDO"}
 
     filename_ext = ".txt"
 
     filter_glob: StringProperty(
         default="*.txt",
         options={'HIDDEN'}
+    )
+
+    global_scale: FloatProperty(
+        name="Scale",
+        description="Value by which to enlarge or shrink the objects with respect to the world's origin",
+        default=1.0,
+        min=0.0001,
+        max=10000.0,
+        soft_min=0.0001,
+        soft_max=10000.0
     )
 
     import_materials: BoolProperty(
@@ -453,7 +463,7 @@ class ImportMs3dascii(bpy.types.Operator, ImportHelper):
             if self.import_materials:
                 importer.create_materials(self)
             importer.create_meshes(self)
-            self.report({'INFO'}, "Import successful!")
+            self.report({'INFO'}, "File imported successfully")
             print("Import successful!")
             print("Objects created:", len(importer.Objects))
             return {'FINISHED'}
@@ -721,7 +731,9 @@ class MS3DASCIIImporter:
                     mesh.normals_split_custom_set(corner_normals)
                 except Exception as exc:
                     print(f"Failed to assign custom normals for {ms3d_mesh.Name}: {exc}")
-            
+
+            scale_matrix = Matrix.Scale(import_class.global_scale, 4)
+            obj.matrix_world = scale_matrix @ obj.matrix_world
             self.Objects.append(obj)
 
             material_index = ms3d_mesh.Material
