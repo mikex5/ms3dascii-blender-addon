@@ -65,7 +65,7 @@ class MS3DMaterial:
     def __init__(self, name="",
                     ambient=[.2,.2,.2,1],
                     diffuse=[.8,.8,.8,1],
-                    specular=[1,1,1,.5],
+                    specular=[0,0,0,1],
                     emissive=[0,0,0,1],
                     shininess=0,
                     alpha=1,
@@ -439,6 +439,8 @@ class ExportMs3dascii(Operator, ExportHelper):
                 # specular.append(mat.specular_intensity)
                 roughness = mat.roughness
                 ambient = [0.2, 0.2, 0.2, 1.0]
+                specular = [0.0, 0.0, 0.0, 1.0]
+                emissive = [0.0, 0.0, 0.0, 1.0]
                 alpha = mat.diffuse_color[3]
                 if self.unchanged_mat_ambient:
                     ambient = mat.get("ms3d_ambient", [0.2, 0.2, 0.2, 1.0])
