@@ -1,5 +1,6 @@
 import bpy, bmesh
 import mathutils
+from mathutils import Matrix
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper
@@ -113,7 +114,7 @@ class ExportMs3dascii(Operator, ExportHelper):
     """Export Object(s) to MS3DASCII"""
     bl_idname = "export_ms3dascii.scene"
     bl_label = "Export MS3DASCII"
-    bl_options = {"UNDO"}
+    bl_options = {"PRESET", "UNDO"}
 
     filename_ext = ".txt"
 
@@ -121,6 +122,16 @@ class ExportMs3dascii(Operator, ExportHelper):
         default="*.txt",
         options={'HIDDEN'},
         maxlen=255,
+    )
+
+    global_scale: FloatProperty(
+        name="Scale",
+        description="Value by which to enlarge or shrink the objects with respect to the world's origin",
+        default=1.0,
+        min=0.0001,
+        max=10000.0,
+        soft_min=0.0001,
+        soft_max=10000.0
     )
 
     export_selection: BoolProperty(
@@ -336,6 +347,7 @@ class ExportMs3dascii(Operator, ExportHelper):
             mesh = obj.data.copy() # Make a copy, don't modify the mesh we're editing
             if self.apply_world_transformations:
                 mesh.transform(obj.matrix_world)
+            mesh.transform(Matrix.Scale(self.global_scale, 4))
 
             non_triangulated = [
                 poly.index
@@ -594,6 +606,7 @@ class ExportMs3dascii(Operator, ExportHelper):
         # Boilerplate comments at the end
         f.write("GroupComments: 0\nMaterialComments: 0\nBoneComments: 0\nModelComment: 0\n")
         f.close()
+        self.report({'INFO'}, "File exported successfully")
         return {'FINISHED'}
 
     def invoke(self, context, event):
