@@ -152,6 +152,12 @@ class ExportMs3dascii(Operator, ExportHelper):
         default=True,
     )
 
+    use_relpath: BoolProperty(
+        name="Use Relative Path",
+        description="Whether to use the relative path or the absolute path for redirects to material textures",
+        default=True,
+    )
+
     export_animations: BoolProperty(
         name="Export Animation",
         description="Export bone group animations",
@@ -230,8 +236,6 @@ class ExportMs3dascii(Operator, ExportHelper):
         default=True
     )
 
-    material_lookup = {}
-
     def add_obj_styled_normals(self, mesh, outMesh):
         # This is for the per-corner normal calculation only
         if bpy.app.version < (4, 1, 0):
@@ -257,16 +261,6 @@ class ExportMs3dascii(Operator, ExportHelper):
 
             normal_indices.append(normal_lookup[normal])
         return normal_indices
-
-    def get_material_index(self, obj):
-        if not obj.material_slots:
-            return -1
-        material = obj.material_slots[0].material
-        if material is None:
-            return -1
-        if material.name not in self.material_lookup:
-            self.material_lookup[material.name] = len(self.material_lookup)
-        return self.material_lookup[material.name]
     
     def execute(self, context):
         # Get list of objects to export
@@ -284,7 +278,7 @@ class ExportMs3dascii(Operator, ExportHelper):
         materials = []
         animations = []
         objidx = 0
-        material_lookup = {}
+        self.no_mat_mesh_num = 0
         scene = bpy.context.scene
         # Blender and MS3D have very different ways of representing data, parse it all before writing out
         # Also important: XYZ in Blender -> YZX in MS3D
@@ -391,8 +385,12 @@ class ExportMs3dascii(Operator, ExportHelper):
             # Parse the mesh
             meshName = mesh.name if self.mesh_name == "MESHDATA" else obj.name
             meshFlag = mesh_flags.get(meshName, 0) # If the mesh name isn't flagged, default to 0
-            matidx = self.get_material_index(obj)
+            matidx = objidx - self.no_mat_mesh_num
+            if (not obj.material_slots) or obj.material_slots[0].material is None:
+                matidx = -1
+                self.no_mat_mesh_num += 1
             outMesh = MS3DMesh(meshName, meshFlag, matidx)
+
             corner_normal_indices = []
             if self.export_normals == "CORNER":
                 corner_normal_indices = self.add_obj_styled_normals(mesh, outMesh)
@@ -499,7 +497,12 @@ class ExportMs3dascii(Operator, ExportHelper):
                 if mat.node_tree:
                     for node in mat.node_tree.nodes:
                         if node.type == "TEX_IMAGE" and node.image is not None:
-                            tex = bpy.path.abspath(node.image.filepath)
+                            tex = path.normpath(bpy.path.abspath(node.image.filepath))
+                            if self.use_relpath:
+                                try:
+                                    tex = path.relpath(tex, path.dirname(self.filepath))
+                                except ValueError:
+                                    pass
                             break
                     if mat.use_nodes:
                         bsdf = next(
