@@ -397,13 +397,14 @@ class ExportMs3dascii(Operator, ExportHelper):
 
             vertex_lookup = {}
             normal_lookup = {}
-            for polyIdx in range(len(mesh.polygons)):
-                poly = mesh.polygons[polyIdx]
+            mesh.calc_loop_triangles()
+            
+            for tri in mesh.loop_triangles:
+                poly = mesh.polygons[tri.polygon_index]
                 vl = []
                 nl = []
                 
-                # TODO: consider using MeshLoopTriangle https://docs.blender.org/api/current/bpy.types.MeshLoopTriangle.html
-                for lidx in poly.loop_indices:
+                for lidx in tri.loops:
                     loop = mesh.loops[lidx]
                     vcoords = mesh.vertices[loop.vertex_index].co
                     vtexmap = mesh.uv_layers.active.data[lidx].uv
@@ -461,24 +462,25 @@ class ExportMs3dascii(Operator, ExportHelper):
 
                     vl.append(vidx)
                     nl.append(nidx)
-
-                for tidx in range(1, len(vl)-1):
                     
-                    # Discard if this triangle is a line. It happens sometimes.
-                    vec1 = mathutils.Vector((outMesh.Vertices[vl[0]].X - outMesh.Vertices[vl[tidx]].X,
-                                            outMesh.Vertices[vl[0]].Y - outMesh.Vertices[vl[tidx]].Y,
-                                            outMesh.Vertices[vl[0]].Z - outMesh.Vertices[vl[tidx]].Z))
-                    vec2 = mathutils.Vector((outMesh.Vertices[vl[0]].X - outMesh.Vertices[vl[tidx+1]].X,
-                                            outMesh.Vertices[vl[0]].Y - outMesh.Vertices[vl[tidx+1]].Y,
-                                            outMesh.Vertices[vl[0]].Z - outMesh.Vertices[vl[tidx+1]].Z))
-                    if vec1.cross(vec2).length < 0.000001:
-                        continue
-                    if vec1.angle(vec2) < 0.00001:
-                        continue
+                # Detect and skip degenerate polygons
+                v0 = outMesh.Vertices[vl[0]]
+                v1 = outMesh.Vertices[vl[1]]
+                v2 = outMesh.Vertices[vl[2]]
+                vec1 = mathutils.Vector((v1.X - v0.X, v1.Y - v0.Y, v1.Z - v0.Z))
+                vec2 = mathutils.Vector((v2.X - v0.X, v2.Y - v0.Y, v2.Z - v0.Z))
+                edge1_sq = vec1.length_squared
+                edge2_sq = vec2.length_squared
+                if edge1_sq < 1e-20 or edge2_sq < 1e-20:
+                    print(f"Skipping degenerate polygon {tri.polygon_index} (Zero-length edge)")
+                    continue
+                if vec1.cross(vec2).length_squared < (edge1_sq * edge2_sq) * 1e-12:
+                    print(f"Skipping degenerate polygon {tri.polygon_index} (Zero-length cross product)")
+                    continue
 
-                    # We don't care about Smoothing Groups because Milkshape 3D's Auto Smooth is the only thing that cares about Smoothing Groups in a MS3DASCII file.
-                    # So we set them all to 1
-                    outMesh.Triangles.append(MS3DTriangle(meshFlag,vl[0],vl[tidx],vl[tidx+1],nl[0],nl[tidx],nl[tidx+1],1))
+                # We don't care about Smoothing Groups because Milkshape 3D's Auto Smooth is the only thing that cares about Smoothing Groups in a MS3DASCII file.
+                # So we set them all to 1
+                outMesh.Triangles.append(MS3DTriangle(meshFlag,vl[0],vl[1],vl[2],nl[0],nl[1],nl[2],1))
                     
             meshes.append(outMesh)
             # Best effort, Blender materials do not translate well
