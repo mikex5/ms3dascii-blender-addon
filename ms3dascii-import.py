@@ -2,7 +2,7 @@ import bpy, bmesh
 import math, mathutils
 from mathutils import Vector, Matrix
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
-from bpy.types import Operator
+from bpy.types import Operator, FileHandler
 from bpy_extras.io_utils import ImportHelper
 
 from pathlib import Path
@@ -407,7 +407,18 @@ class MS3DParser:
         self.parse_bones()
         return self
 
-class ImportMs3dascii(bpy.types.Operator, ImportHelper):
+class MS3DASCII_FH_Import(FileHandler):
+    bl_idname = "MS3DASCII_FH_import"
+    bl_label = "MS3DASCII Import Handler"
+
+    bl_file_extensions = ".txt"
+    bl_import_operator = "import_scene.ms3dascii"
+
+    @classmethod
+    def poll_drop(cls, context):
+        return context.area is not None and context.area.type == 'VIEW_3D'
+
+class ImportMs3dascii(Operator, ImportHelper):
     """Import a MS3DASCII file."""
     bl_idname = "import_scene.ms3dascii"
     bl_label = "Import MS3DASCII"
@@ -767,10 +778,12 @@ def menu_func_import(self, context):
 
 def register():
     bpy.utils.register_class(ImportMs3dascii)
+    bpy.utils.register_class(MS3DASCII_FH_Import)
     bpy.types.TOPBAR_MT_file_import.append(menu_func_import)
 
 def unregister():
     bpy.utils.unregister_class(ImportMs3dascii)
+    bpy.utils.unregister_class(MS3DASCII_FH_Import)
     bpy.types.TOPBAR_MT_file_import.remove(menu_func_import)
 
 if __name__ == "__main__":
