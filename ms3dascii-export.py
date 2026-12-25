@@ -346,26 +346,10 @@ class ExportMs3dascii(Operator, ExportHelper):
             else:
                 obj = exportList[objidx]
 
-            # Triangulate the mesh
             mesh = obj.data.copy() # Make a copy, don't modify the mesh we're editing
             if self.apply_world_transformations:
                 mesh.transform(obj.matrix_world)
             mesh.transform(Matrix.Scale(self.global_scale, 4))
-
-            non_triangulated = [
-                poly.index
-                for poly in mesh.polygons
-                if len(poly.vertices) != 3
-            ]
-            if non_triangulated:
-                print(f"Non-triangulated face indices: {non_triangulated}. Automatically triangulating...")
-
-            bm = bmesh.new()
-            bm.from_mesh(mesh)
-            bmesh.ops.triangulate(bm, faces=bm.faces)
-            bm.to_mesh(mesh)
-            bm.free()
-            mesh.update()
 
             # Check for whatever flagged mesh names the user set up
             flagged_names = [flagged_name.strip() for flagged_name in self.mesh_flag_names.split(",") if flagged_name.strip()]
