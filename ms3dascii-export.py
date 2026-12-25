@@ -230,6 +230,8 @@ class ExportMs3dascii(Operator, ExportHelper):
         default=True
     )
 
+    material_lookup = {}
+
     def add_obj_styled_normals(self, mesh, outMesh):
         # This is for the per-corner normal calculation only
         if bpy.app.version < (4, 1, 0):
@@ -250,16 +252,22 @@ class ExportMs3dascii(Operator, ExportHelper):
                 normal_lookup[normal] = nidx
 
                 normalX, normalY, normalZ = normal
-                tempNorm = MS3DNormal(
-                    normalX,
-                    normalZ,
-                    -normalY
-                )
+                tempNorm = MS3DNormal(normalX, normalZ, -normalY)
                 outMesh.Normals.append(tempNorm)
 
             normal_indices.append(normal_lookup[normal])
         return normal_indices
 
+    def get_material_index(self, obj):
+        if not obj.material_slots:
+            return -1
+        material = obj.material_slots[0].material
+        if material is None:
+            return -1
+        if material.name not in self.material_lookup:
+            self.material_lookup[material.name] = len(self.material_lookup)
+        return self.material_lookup[material.name]
+    
     def execute(self, context):
         # Get list of objects to export
         if self.export_selection:
@@ -276,6 +284,7 @@ class ExportMs3dascii(Operator, ExportHelper):
         materials = []
         animations = []
         objidx = 0
+        material_lookup = {}
         scene = bpy.context.scene
         # Blender and MS3D have very different ways of representing data, parse it all before writing out
         # Also important: XYZ in Blender -> YZX in MS3D
@@ -382,7 +391,8 @@ class ExportMs3dascii(Operator, ExportHelper):
             # Parse the mesh
             meshName = mesh.name if self.mesh_name == "MESHDATA" else obj.name
             meshFlag = mesh_flags.get(meshName, 0) # If the mesh name isn't flagged, default to 0
-            outMesh = MS3DMesh(meshName, meshFlag, objidx)
+            matidx = self.get_material_index(obj)
+            outMesh = MS3DMesh(meshName, meshFlag, matidx)
             corner_normal_indices = []
             if self.export_normals == "CORNER":
                 corner_normal_indices = self.add_obj_styled_normals(mesh, outMesh)
