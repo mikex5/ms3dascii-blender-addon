@@ -337,12 +337,15 @@ class ExportMs3dascii(Operator, ExportHelper):
             if originalObj.type == "ARMATURE":
                 obj = None
                 # Separate any meshes that are using this armature
-                for child in originalObj.children:
+                # !!!!!!
+                # PoRa: Can you check this part again? This caused the meshes that are within an armature to be duplicated
+                # You already defined exportList to contain all meshes and armatures, why the need for this
+                """for child in originalObj.children:
                     if child.type == "MESH":
                         if obj == None:
                             obj = child
                         else:
-                            exportList.append(child)
+                            exportList.append(child)"""
                 # Parse bones and animations
                 for bone in originalObj.data.bones:
                     if bone.parent == None:
@@ -356,6 +359,7 @@ class ExportMs3dascii(Operator, ExportHelper):
                     anims.append(MS3DBone(bone.name,parent,0,[posIdle[1],posIdle[2],posIdle[0]],rotIdle))
                 # MS3D animations are 30fps but support floats for keyframe times
                 # Sample animations at user specified output fps
+                # TO-DO: maybe check for intervals that use linear interpolation and don't export the frames there?
                 if self.export_animations:
                     timeStep = 1 / self.animation_fps
                     currentTime = 0
@@ -413,6 +417,7 @@ class ExportMs3dascii(Operator, ExportHelper):
             normal_lookup = {}
             mat_normal_lookup = {}
             mat_meshes = {}
+            vbones_lookup = {}
             mesh.calc_loop_triangles()
             if bpy.app.version < (4, 1, 0):
                 mesh.calc_normals_split()
@@ -447,7 +452,7 @@ class ExportMs3dascii(Operator, ExportHelper):
                     vcoords = mesh.vertices[loop.vertex_index].co
                     vtexmap = mesh.uv_layers.active.data[lidx].uv
                     # Determine the bone for this vertex
-                    vweight = 0
+                    """vweight = 0
                     vbone = -1
                     for bone in obj.vertex_groups:
                         try:
@@ -457,8 +462,18 @@ class ExportMs3dascii(Operator, ExportHelper):
                         if weight > vweight:
                             vweight = weight
                             if weight >= self.bone_threshold:
-                                vbone = bone.index
-                    
+                                vbone = bone.index"""
+                    for vertex in mesh.vertices:
+                        best_weight = 0
+                        best_bone = -1
+                        for assignment in vertex.groups:
+                            if assignment.weight > best_weight:
+                                if assignment.weight >= self.bone_threshold:
+                                    best_weight = assignment.weight
+                                    best_bone = assignment.group
+                        vbones_lookup[vertex.index] = best_bone
+
+                    vbone = vbones_lookup.get(loop.vertex_index, -1)
                     # tempVert = MS3DVertex(meshFlag, vcoords[1], vcoords[2], vcoords[0], vtexmap[0], vtexmap[1]*-1, vbone)
                     tempVert = MS3DVertex(meshFlag, vcoords[0], vcoords[2], -vcoords[1], vtexmap[0], 1-vtexmap[1], vbone)
 
