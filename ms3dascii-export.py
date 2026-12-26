@@ -1,5 +1,6 @@
 import bpy, bmesh
 import mathutils
+from mathutils import Matrix
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy.types import Operator
 from bpy_extras.io_utils import ExportHelper
@@ -8,7 +9,7 @@ from os import path
 bl_info = {
     "name": "Export to MS3DASCII",
     "author": "Mikex5",
-    "version": (0, 1, 2),
+    "version": (0, 2, 5),
     "blender": (2, 80, 0),
     "location": "File > Export > MS3DASCII",
     "description": "Export > MS3DASCII",
@@ -43,6 +44,14 @@ class MS3DVertex:
                 and (self.V == other.V)
                 and (self.Flags == other.Flags)
                 and (self.Bone == other.Bone))
+    def __hash__(self):
+        # For vertex lookup
+        return hash((
+            self.Flags,
+            self.X, self.Y, self.Z,
+            self.U, self.V,
+            self.Bone
+        ))
 
 class MS3DNormal:
     def __init__(self, x=0, y=0, z=0):
@@ -53,6 +62,9 @@ class MS3DNormal:
         return ((self.X == other.X)
                 and (self.Y == other.Y)
                 and (self.Z == other.Z))
+    def __hash__(self):
+        # For normal lookup
+        return hash((self.X, self.Y, self.Z))
 
 class MS3DTriangle:
     def __init__(self, flag=0, v1=0, v2=0, v3=0, n1=0, n2=0, n3=0, smooth=1):
@@ -65,8 +77,8 @@ class MS3DMaterial:
     def __init__(self, name="",
                     ambient=[.2,.2,.2,1],
                     diffuse=[.8,.8,.8,1],
-                    specular=[1,1,1,1],
-                    emissive=[0,0,0,0],
+                    specular=[0,0,0,1],
+                    emissive=[0,0,0,1],
                     shininess=0,
                     alpha=1,
                     colorMap="",
@@ -102,7 +114,7 @@ class ExportMs3dascii(Operator, ExportHelper):
     """Export Object(s) to MS3DASCII"""
     bl_idname = "export_ms3dascii.scene"
     bl_label = "Export MS3DASCII"
-    bl_options = {"UNDO"}
+    bl_options = {"PRESET", "UNDO"}
 
     filename_ext = ".txt"
 
@@ -110,6 +122,16 @@ class ExportMs3dascii(Operator, ExportHelper):
         default="*.txt",
         options={'HIDDEN'},
         maxlen=255,
+    )
+
+    global_scale: FloatProperty(
+        name="Scale",
+        description="Value by which to enlarge or shrink the objects with respect to the world's origin",
+        default=1.0,
+        min=0.0001,
+        max=10000.0,
+        soft_min=0.0001,
+        soft_max=10000.0
     )
 
     export_selection: BoolProperty(
@@ -127,6 +149,12 @@ class ExportMs3dascii(Operator, ExportHelper):
     apply_world_transformations: BoolProperty(
         name="Apply World Transformations",
         description="Applies all transformations that are set via the N-panel",
+        default=True,
+    )
+
+    use_relpath: BoolProperty(
+        name="Use Relative Path",
+        description="Whether to use the relative path or the absolute path for redirects to material textures",
         default=True,
     )
 
@@ -162,8 +190,8 @@ class ExportMs3dascii(Operator, ExportHelper):
         description="Choose how normals are calculated",
         items=(
             ("CORNER", "Per Corner", "Per Corner"),
-            ("FACE", "Per Face", "Per Face"),
             ("VERTEX", "Per Vertex", "Per Vertex"),
+            ("FACE", "Per Face", "Per Face"),
         ),
         default="CORNER",
     )
@@ -180,13 +208,13 @@ class ExportMs3dascii(Operator, ExportHelper):
 
     mesh_flag_names: bpy.props.StringProperty(
         name="Flagged Meshes",
-        description="Put the names of the meshes you want to flag (will follow the ones set in Mesh Names), separated by commas. Meshes not found here will not be flagged (Flag 0).",
+        description="Put the names of the meshes you want to flag (will follow the ones set in Mesh Names), separated by commas. Meshes not found here will not be flagged (Flag 0)",
         default=""
     )
 
     mesh_flag_numbers: bpy.props.StringProperty(
         name="Flag Numbers",
-        description="Put the flag numbers corresponding to the mesh names set in Mesh Names To Flag, separated by commas. If a mesh is present in Mesh Names To Flag, but there's no corresponding flag number, it will be Flag 3.",
+        description="Put the flag numbers corresponding to the mesh names set in Flagged Meshes, separated by commas. If a mesh is present in Flagged Meshes, but there's no corresponding flag number, it will be Flag 3",
         default=""
     )
 
@@ -202,30 +230,12 @@ class ExportMs3dascii(Operator, ExportHelper):
         default=False,
     )
 
-    def add_obj_styled_normals(self, mesh, outMesh):
-        # This is for the per-corner normal calculation only
-        normal_lookup = {}
-        normal_indices = []
-        for corner in mesh.corner_normals:
-            normal = tuple(
-                round(float(v), 4)
-                for v in corner.vector
-            )
-            if normal not in normal_lookup:
-                nidx = len(outMesh.Normals)
-                normal_lookup[normal] = nidx
-
-                normalX, normalY, normalZ = normal
-                tempNorm = MS3DNormal(
-                    normalX,
-                    normalZ,
-                    -normalY
-                )
-                outMesh.Normals.append(tempNorm)
-
-            normal_indices.append(normal_lookup[normal])
-        return normal_indices
-
+    unchanged_mat_ambient: BoolProperty(
+        name="Use Original Ambient",
+        description="For meshes imported via ms3dascii-import plugin, export material ambient exactly as they were when importing. Materials might look slightly different from how they're displayed in Blender",
+        default=True
+    )
+    
     def execute(self, context):
         # Get list of objects to export
         if self.export_selection:
@@ -241,8 +251,78 @@ class ExportMs3dascii(Operator, ExportHelper):
         meshes = []
         materials = []
         animations = []
+        material_lookup = {}
         objidx = 0
+        self.no_mat_mesh_num = 0
         scene = bpy.context.scene
+
+        # Parse materials first
+        # Best effort, Blender materials do not translate well
+        for obj in bpy.data.objects:
+            for slot in obj.material_slots:
+                mat = slot.material
+                if mat is None:
+                    continue
+                if mat not in material_lookup:
+                    material_lookup[mat] = len(materials)
+                    diffuse = [x for x in mat.diffuse_color]
+                    specular = [x for x in mat.specular_color]
+                    specular.append(mat.specular_intensity)
+                    roughness = mat.roughness
+                    ambient = [0.2, 0.2, 0.2, 1.0]
+                    emissive = [0.0, 0.0, 0.0, 1.0]
+                    alpha = mat.diffuse_color[3]
+                    if self.unchanged_mat_ambient:
+                        ambient = mat.get("ms3d_ambient", [0.2, 0.2, 0.2, 1.0])
+                    tex = ""
+                    if mat.node_tree:
+                        for node in mat.node_tree.nodes:
+                            if node.type == "TEX_IMAGE" and node.image is not None:
+                                tex = path.normpath(bpy.path.abspath(node.image.filepath))
+                                if self.use_relpath:
+                                    try:
+                                        tex = path.relpath(tex, path.dirname(self.filepath))
+                                    except ValueError:
+                                        pass
+                                break
+                        if mat.use_nodes:
+                            bsdf = next(
+                                (n for n in mat.node_tree.nodes
+                                if n.type == 'BSDF_PRINCIPLED'),
+                                None
+                            )
+                            if bsdf:
+                                inputs = bsdf.inputs
+                                roughness = bsdf.inputs["Roughness"].default_value
+
+                                spec_name = ("Specular IOR Level" if "Specular IOR Level" in inputs else "Specular")
+                                intensity = inputs[spec_name].default_value
+                                tint_name = ("Specular Tint" if "Specular Tint" in inputs else None)
+                                if tint_name and inputs[tint_name].type == 'RGBA':
+                                    tint = inputs[tint_name].default_value
+                                    specular = [tint[0], tint[1], tint[2], intensity]
+                                else:
+                                    specular = [intensity, intensity, intensity, intensity]
+                                
+                                emission_name = ("Emission Color" if "Emission Color" in inputs else "Emission")
+                                emission_color = inputs[emission_name].default_value
+                                strength = (inputs["Emission Strength"].default_value
+                                    if "Emission Strength" in inputs
+                                    else 1.0
+                                )
+                                emissive = [
+                                    emission_color[0] * strength,
+                                    emission_color[1] * strength,
+                                    emission_color[2] * strength,
+                                    1.0 # Blender doesn't store Emission Alpha, but I also have never seen anyone use low emission alpha so
+                                ]
+
+                                alpha = bsdf.inputs["Base Color"].default_value[3]
+
+                    # https://computergraphics.stackexchange.com/questions/1515/what-is-the-accepted-method-of-converting-shininess-to-roughness-and-vice-versa
+                    shininess = max(0.0, min(128.0, (2.0 / max(roughness ** 2, 1e-8)) - 2.0)) # divide by zero prevention my beloved
+                    materials.append(MS3DMaterial(name=mat.name, ambient=ambient, diffuse=diffuse, specular=specular, shininess=shininess, emissive=emissive, alpha=alpha, colorMap=tex))
+        
         # Blender and MS3D have very different ways of representing data, parse it all before writing out
         # Also important: XYZ in Blender -> YZX in MS3D
         #         Z              Y
@@ -257,12 +337,15 @@ class ExportMs3dascii(Operator, ExportHelper):
             if originalObj.type == "ARMATURE":
                 obj = None
                 # Separate any meshes that are using this armature
-                for child in originalObj.children:
+                # !!!!!!
+                # PoRa: Can you check this part again? This caused the meshes that are within an armature to be duplicated
+                # You already defined exportList to contain all meshes and armatures, why the need for this
+                """for child in originalObj.children:
                     if child.type == "MESH":
                         if obj == None:
                             obj = child
                         else:
-                            exportList.append(child)
+                            exportList.append(child)"""
                 # Parse bones and animations
                 for bone in originalObj.data.bones:
                     if bone.parent == None:
@@ -276,6 +359,7 @@ class ExportMs3dascii(Operator, ExportHelper):
                     anims.append(MS3DBone(bone.name,parent,0,[posIdle[1],posIdle[2],posIdle[0]],rotIdle))
                 # MS3D animations are 30fps but support floats for keyframe times
                 # Sample animations at user specified output fps
+                # TO-DO: maybe check for intervals that use linear interpolation and don't export the frames there?
                 if self.export_animations:
                     timeStep = 1 / self.animation_fps
                     currentTime = 0
@@ -309,25 +393,10 @@ class ExportMs3dascii(Operator, ExportHelper):
             else:
                 obj = exportList[objidx]
 
-            # Triangulate the mesh
             mesh = obj.data.copy() # Make a copy, don't modify the mesh we're editing
             if self.apply_world_transformations:
                 mesh.transform(obj.matrix_world)
-
-            non_triangulated = [
-                poly.index
-                for poly in mesh.polygons
-                if len(poly.vertices) != 3
-            ]
-            if non_triangulated:
-                print(f"Non-triangulated face indices: {non_triangulated}. Automatically triangulating...")
-
-            bm = bmesh.new()
-            bm.from_mesh(mesh)
-            bmesh.ops.triangulate(bm, faces=bm.faces)
-            bm.to_mesh(mesh)
-            bm.free()
-            mesh.update()
+            mesh.transform(Matrix.Scale(self.global_scale, 4))
 
             # Check for whatever flagged mesh names the user set up
             flagged_names = [flagged_name.strip() for flagged_name in self.mesh_flag_names.split(",") if flagged_name.strip()]
@@ -343,27 +412,47 @@ class ExportMs3dascii(Operator, ExportHelper):
                 flagged_name: flagged_numbers[i] if i < len(flagged_numbers) else 3
                 for i, flagged_name in enumerate(flagged_names)
             }
-            
-            # Parse the mesh
-            meshName = mesh.name if self.mesh_name == "MESHDATA" else obj.name
-            meshFlag = mesh_flags.get(meshName, 0) # If the mesh name isn't flagged, default to 0
-            outMesh = MS3DMesh(meshName, meshFlag, objidx)
-            corner_normal_indices = []
-            if self.export_normals == "CORNER":
-                corner_normal_indices = self.add_obj_styled_normals(mesh, outMesh)
 
-            for polyIdx in range(len(mesh.polygons)):
-                poly = mesh.polygons[polyIdx]
+            vertex_lookup = {}
+            normal_lookup = {}
+            mat_normal_lookup = {}
+            mat_meshes = {}
+            vbones_lookup = {}
+            mesh.calc_loop_triangles()
+            if bpy.app.version < (4, 1, 0):
+                mesh.calc_normals_split()
+            
+            for tri in mesh.loop_triangles:
+                # Each object in Blender can have MULTIPLE material slots
+                # But each mesh in MS3DASCII can only have one material
+                # So for each object, we will also sort the triangles into different meshes based on the material they're using
+                matidx = -1
+                if obj.material_slots and tri.material_index < len(obj.material_slots):
+                    mat = obj.material_slots[tri.material_index].material
+                    if mat is not None:
+                        matidx = material_lookup.get(mat, -1)
+                if matidx not in mat_meshes:
+                    # New unique mesh found. Parse the mesh
+                    meshName = mesh.name if self.mesh_name == "MESHDATA" else obj.name
+                    meshFlag = mesh_flags.get(meshName, 0) # If the mesh name isn't flagged, default to 0
+                    outMesh = MS3DMesh(meshName, meshFlag, matidx)
+                    mat_meshes[matidx] = outMesh
+                    mat_normal_lookup[matidx] = {}
+
+                outMesh = mat_meshes[matidx]
+                normal_lookup = mat_normal_lookup[matidx]
+
+                poly = mesh.polygons[tri.polygon_index]
                 vl = []
                 nl = []
                 
-                # TODO: consider using MeshLoopTriangle https://docs.blender.org/api/current/bpy.types.MeshLoopTriangle.html
-                for lidx in poly.loop_indices:
+                for lidx in tri.loops:
                     loop = mesh.loops[lidx]
+
                     vcoords = mesh.vertices[loop.vertex_index].co
                     vtexmap = mesh.uv_layers.active.data[lidx].uv
                     # Determine the bone for this vertex
-                    vweight = 0
+                    """vweight = 0
                     vbone = -1
                     for bone in obj.vertex_groups:
                         try:
@@ -373,66 +462,81 @@ class ExportMs3dascii(Operator, ExportHelper):
                         if weight > vweight:
                             vweight = weight
                             if weight >= self.bone_threshold:
-                                vbone = bone.index
+                                vbone = bone.index"""
+                    for vertex in mesh.vertices:
+                        best_weight = 0
+                        best_bone = -1
+                        for assignment in vertex.groups:
+                            if assignment.weight > best_weight:
+                                if assignment.weight >= self.bone_threshold:
+                                    best_weight = assignment.weight
+                                    best_bone = assignment.group
+                        vbones_lookup[vertex.index] = best_bone
+
+                    vbone = vbones_lookup.get(loop.vertex_index, -1)
                     # tempVert = MS3DVertex(meshFlag, vcoords[1], vcoords[2], vcoords[0], vtexmap[0], vtexmap[1]*-1, vbone)
                     tempVert = MS3DVertex(meshFlag, vcoords[0], vcoords[2], -vcoords[1], vtexmap[0], 1-vtexmap[1], vbone)
-                    try:
+
+                    # Python's list.index is inefficent, replaced with lookup table
+                    """try:
                         vidx = outMesh.Vertices.index(tempVert)
                     except ValueError:
                         vidx = len(outMesh.Vertices)
+                        outMesh.Vertices.append(tempVert)"""
+                    
+                    vidx = vertex_lookup.get(tempVert)
+                    if vidx is None:
+                        vidx = len(outMesh.Vertices)
+                        vertex_lookup[tempVert] = vidx
                         outMesh.Vertices.append(tempVert)
 
                     if self.export_normals == "VERTEX":
-                        vnorm = mesh.vertices[loop.vertex_index].normal
-                        tempNorm = MS3DNormal(vnorm[1], vnorm[2], vnorm[0])
+                        normal = mesh.vertices[loop.vertex_index].normal
                     elif self.export_normals == "FACE":
-                        tempNorm = MS3DNormal(poly.normal[1],poly.normal[2],poly.normal[0])
-                    elif self.export_normals == "CORNER":
-                        nidx = corner_normal_indices[lidx]
-                    else:
-                        raise ValueError(f"Invalid normals domain")
+                        normal = poly.normal
+                    else: # defaults to CORNER
+                        normal = loop.normal
+                    tempNormRound = MS3DNormal(round(float(normal[0]), 4), round(float(normal[2]), 4), round(float(-normal[1]), 4))
+                    tempNorm = MS3DNormal(normal[0], normal[2], -normal[1])
                     
-                    if self.export_normals != "CORNER":
-                        try:
-                            nidx = outMesh.Normals.index(tempNorm)
-                        except ValueError:
-                            nidx = len(outMesh.Normals)
-                            outMesh.Normals.append(tempNorm)
+                    # Python's list.index is inefficent, replaced with lookup table
+                    """try:
+                        nidx = outMesh.Normals.index(tempNorm)
+                    except ValueError:
+                        nidx = len(outMesh.Normals)
+                        outMesh.Normals.append(tempNorm)"""
+
+                    nidx = normal_lookup.get(tempNormRound)
+                    if nidx is None:
+                        nidx = len(outMesh.Normals)
+                        normal_lookup[tempNormRound] = nidx
+                        outMesh.Normals.append(tempNorm)
 
                     vl.append(vidx)
                     nl.append(nidx)
-
-                for tidx in range(1, len(vl)-1):
                     
-                    # Discard if this triangle is a line. It happens sometimes.
-                    vec1 = mathutils.Vector((outMesh.Vertices[vl[0]].X - outMesh.Vertices[vl[tidx]].X,
-                                            outMesh.Vertices[vl[0]].Y - outMesh.Vertices[vl[tidx]].Y,
-                                            outMesh.Vertices[vl[0]].Z - outMesh.Vertices[vl[tidx]].Z))
-                    vec2 = mathutils.Vector((outMesh.Vertices[vl[0]].X - outMesh.Vertices[vl[tidx+1]].X,
-                                            outMesh.Vertices[vl[0]].Y - outMesh.Vertices[vl[tidx+1]].Y,
-                                            outMesh.Vertices[vl[0]].Z - outMesh.Vertices[vl[tidx+1]].Z))
-                    if vec1.angle(vec2) < 0.00001:
-                        continue
+                # Detect and skip degenerate polygons
+                v0 = outMesh.Vertices[vl[0]]
+                v1 = outMesh.Vertices[vl[1]]
+                v2 = outMesh.Vertices[vl[2]]
+                vec1 = mathutils.Vector((v1.X - v0.X, v1.Y - v0.Y, v1.Z - v0.Z))
+                vec2 = mathutils.Vector((v2.X - v0.X, v2.Y - v0.Y, v2.Z - v0.Z))
+                edge1_sq = vec1.length_squared
+                edge2_sq = vec2.length_squared
+                if edge1_sq < 1e-20 or edge2_sq < 1e-20:
+                    print(f"Skipping degenerate polygon {tri.polygon_index} (Zero-length edge)")
+                    continue
+                if vec1.cross(vec2).length_squared < (edge1_sq * edge2_sq) * 1e-12:
+                    print(f"Skipping degenerate polygon {tri.polygon_index} (Zero-length cross product)")
+                    continue
 
-                    # We don't care about Smoothing Groups because Milkshape 3D's Auto Smooth is the only thing that cares about Smoothing Groups in a MS3DASCII file.
-                    # So we set them all to 1
-                    outMesh.Triangles.append(MS3DTriangle(meshFlag,vl[0],vl[tidx],vl[tidx+1],nl[0],nl[tidx],nl[tidx+1],1))
-                    
-            meshes.append(outMesh)
-            # Best effort, Blender materials do not translate well
-            mat = obj.active_material
-            if mat != None:
-                diffuse = [x for x in mat.diffuse_color]
-                specular = [x for x in mat.specular_color]
-                specular.append(mat.specular_intensity)
-                tex = ""
-                if mat.node_tree:
-                    for node in mat.node_tree.nodes:
-                        if node.type == "TEX_IMAGE" and node.image is not None:
-                            tex = bpy.path.abspath(node.image.filepath)
-                            break
-                materials.append(MS3DMaterial(name=mat.name, diffuse=diffuse, specular=specular, shininess=mat.metallic, colorMap=tex))
+                # We don't care about Smoothing Groups because Milkshape 3D's Auto Smooth is the only thing that cares about Smoothing Groups in a MS3DASCII file.
+                # So we set them all to 1
+                outMesh.Triangles.append(MS3DTriangle(meshFlag,vl[0],vl[1],vl[2],nl[0],nl[1],nl[2],1))
+            
+            meshes.extend(mat_meshes.values())
             objidx += 1
+
         # Open file and write out
         extIdx = self.filepath.rfind(".")
         f = open(self.filepath, 'w')
@@ -465,8 +569,8 @@ class ExportMs3dascii(Operator, ExportHelper):
             matfile.write("{:.6f} {:.6f} {:.6f} {:.6f}\n".format(round(mat.Diffuse[0],6),round(mat.Diffuse[1],6),round(mat.Diffuse[2],6),round(mat.Diffuse[3],6)))
             matfile.write("{:.6f} {:.6f} {:.6f} {:.6f}\n".format(round(mat.Specular[0],6),round(mat.Specular[1],6),round(mat.Specular[2],6),round(mat.Specular[3],6)))
             matfile.write("{:.6f} {:.6f} {:.6f} {:.6f}\n".format(round(mat.Emissive[0],6),round(mat.Emissive[1],6),round(mat.Emissive[2],6),round(mat.Emissive[3],6)))
-            matfile.write("{:.6f}\n".format(round(mat.Shininess)))
-            matfile.write("1.000000\n")
+            matfile.write("{:.6f}\n".format(round(mat.Shininess,6)))
+            matfile.write("{:.6f}\n".format(round(mat.Alpha,6)))
             matfile.write("\"{}\"\n".format(mat.ColorMap))
             matfile.write("\"{}\"\n".format(mat.AlphaMap))
         if self.separate_materials:
@@ -510,6 +614,7 @@ class ExportMs3dascii(Operator, ExportHelper):
         # Boilerplate comments at the end
         f.write("GroupComments: 0\nMaterialComments: 0\nBoneComments: 0\nModelComment: 0\n")
         f.close()
+        self.report({'INFO'}, "File exported successfully")
         return {'FINISHED'}
 
     def invoke(self, context, event):
